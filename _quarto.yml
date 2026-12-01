@@ -32,6 +32,7 @@ book:
       chapters:
         - ch06_lab1_balka.qmd
         - ch07_lab2_rama.qmd
+        - ch08_lab3_lv.qmd
 
 crossref:
   eq-prefix: "формула"

@@ -1,0 +1,297 @@
+$ =====================================================================
+$ ЛР3. Линии влияния неразрезной балки. Пример: вариант 0 бланка, H2 = 6 м
+$ Пролёты 40 + 55 + 40 м; коробчатое сечение; бетон B40.
+$ В одной модели четыре независимые балки (схемы):
+$   1 - схема А (постоянная высота H0), центрично
+$   2 - схема Б (увеличение высоты над опорами), центрично
+$   3 - схема Б, эксцентрично (ось по верху сечения), одна горизонтальная связь
+$   4 - схема Б, эксцентрично, горизонтальные связи на всех опорах
+$ Загружение k - сила P = 1 кН в узле k каждой балки (одна и та же точка x).
+$ =====================================================================
+
+$ ---------- Макрос: коробчатое сечение по параметрам ----------
+$ Вход: #Hs - высота, #hn - толщина нижней плиты, #cs - толщина стенки;
+$ глобальные #B #b1 #b2 #h1 #h2 #t (STO#, блок AQUA). Размеры в метрах.
+#define BOX
+let#al ATN((#b1-#b2)/2/(#Hs-#h2))           // наклон стенки к вертикали, град
+let#ca #cs/COS(#al)                         // толщина стенки по горизонтали
+let#b3 #b2+(#b1-#b2)*#hn/(#Hs-#h2)          // ширина по наружным граням стенок на уровне верха нижней плиты
+poly type opz mno 1                         // наружный контур: половина, симметрия относительно оси z
+    vert no 'O1' y 0      z 0
+    vert no 'O2' y #B/2   z 0
+    vert no 'O3' y #B/2   z #h1
+    vert no 'O4' y #b1/2  z #h2     type tp r 0-#t   // фаска (вут) размером t
+    vert no 'O5' y #b2/2  z #Hs
+    vert no 'O6' y 0      z #Hs
+poly type opz mno 0                         // полость коробки (материал 0 - отверстие)
+    vert no 'I1' y 0          z #h2
+    vert no 'I2' y #b1/2-#ca  z #h2     type tp r 0-#t
+    vert no 'I3' y #b3/2-#ca  z #Hs-#hn type tp r 0-#t
+    vert no 'I4' y 0          z #Hs-#hn
+#enddef
+
+$ =====================================================================
++prog aqua urs:1
+head Материал и сечения
+norm dc sp ndc 63-13330            // СП 63; набор единиц 0: размеры сечений в метрах
+conc no 1 type snip fcn 40 titl 'Бетон B40'
+
+$ ---------- Параметры варианта: STO# - сохраняются в базе для всех блоков ----------
+sto#L1 40   ; sto#L2 55   ; sto#L3 40   ; sto#a 15      // фасад, м
+sto#H0 3.0  ; sto#H1 2.0  ; sto#H2 6.0                  // высоты сечения, м
+sto#h1 0.1  ; sto#h2 0.4  ; sto#h3 0.3  ; sto#h4 0.5    // толщины плит, м
+sto#B 12    ; sto#b1 7    ; sto#b2 5                    // ширины, м
+sto#c1 0.3  ; sto#c2 0.5  ; sto#t 0.5                   // стенки и фаски, м
+sto#NV 6                                                // число КЭ (и сечений) на участке длиной a
+
+$ ---------- Сечение 1: схема А, постоянная высота H0 ----------
+sect no 1 mno 1 titl 'A: H0'
+let#Hs #H0 ; let#hn #h3 ; let#cs #c1
+#include BOX
+
+$ ---------- Сечение 2: схема Б, сечение в пролёте H1 ----------
+sect no 2 mno 1 titl 'Б: H1'
+let#Hs #H1 ; let#hn #h3 ; let#cs #c1
+#include BOX
+
+$ ---------- Сечения 101...100+NV: участок увеличения высоты ----------
+$ Низ балки - дуга радиуса R, касательная к низу пролётного сечения в начале участка:
+$ подъём на расстоянии s от начала участка  dH(s) = R - SQR(R^2 - s^2),  dH(a) = H2 - H1
+let#dH #H2-#H1
+let#R  (#a**2+#dH**2)/(2*#dH)
+loop#j #NV                                  // #j = 0 ... NV-1
+    let#s  (#j+0.5)*#a/#NV                  // середина (j+1)-го КЭ от начала участка
+    let#Hs #H1+#R-SQR(#R**2-#s**2)          // высота сечения
+    let#hn #h3+(#h4-#h3)*#s/#a              // нижняя плита - линейно от h3 до h4
+    let#cs #c1+(#c2-#c1)*#s/#a              // стенки - линейно от c1 до c2
+    sect no 101+#j mno 1 titl 'Б: зона увеличения высоты'
+    #include BOX
+endloop
+end
+
+$ =====================================================================
+$ ---------- Макрос: одна балка (расчётная схема) ----------
+$ Вход: #b - номер схемы (узлы и КЭ #b*1000+k, группа #b); #y - смещение по
+$ вертикали (только для рисунков); #sch - 1 = схема А, 2 = схема Б;
+$ #np - 0 центрично, -1 эксцентрично (ось по началу координат сечения);
+$ #hx - 1 = горизонтальная связь только на опоре 2, 2 = на всех опорах.
+#define MODEL
+loop#k #nN                                  // узлы k = 1 ... nN
+    let#fx ' '                              // по умолчанию узел свободен
+    if (#k+1==#kk(0))|(#k+1==#kk(7))|(#k+1==#kk(9))
+        if #hx==2
+            let#fx 'PP'
+        else
+            let#fx 'PY'
+        endif
+    elseif #k+1==#kk(3)
+        let#fx 'PP'                         // опора 2: неподвижная
+    endif
+    node no #b*1000+#k+1 x #xn(#k+1) y #y fix #fx
+endloop
+loop#k #nN-1                                // КЭ k соединяет узлы k и k+1
+    if #sch==1
+        let#s 1
+    elseif #se(#k+1)==0
+        let#s 2
+    else
+        let#s 100+#se(#k+1)
+    endif
+    beam no #b*1000+#k+1 na #b*1000+#k+1 ne #b*1000+#k+2 ncs #s np #np
+endloop
+#enddef
+
++prog sofimsha urs:2
+head Четыре расчётные схемы неразрезной балки
+syst type 2d gdiv 1000 gdir negy
+
+let#dl 2.5                       // желаемая длина КЭ на участках постоянной высоты, м
+
+$ ---------- Ключевые точки и участки (массивы, индекс с нуля) ----------
+$ 0 и 9 - крайние опоры; 3, 7 - промежуточные опоры; 1 - сечение 1 (0,4 L1);
+$ 5 - сечение 3 (середина L2); 2, 4, 6, 8 - границы участков увеличения высоты
+let#xk 0,0.4*#L1,#L1-#a,#L1,#L1+#a,#L1+#L2/2,#L1+#L2-#a,#L1+#L2,#L1+#L2+#a,#L1+#L2+#L3
+let#tk 0,0,1,2,0,0,1,2,0         // тип участка: 0 - пост. высота; 1 - к опоре; 2 - от опоры
+
+$ ---------- Координаты узлов и номера сечений КЭ (STO# - для всех блоков) ----------
+let#k 1
+sto#xn(1) 0                      // x узла 1
+sto#kk(0) 1                      // номер узла в ключевой точке 0
+loop#i 9                         // участки i = 0 ... 8
+    let#Ls #xk(#i+1)-#xk(#i)
+    if #tk(#i)==0
+        let#n MAX(1,DIV(#Ls+#dl/2,#dl))   // число КЭ: длина / dl с округлением
+    else
+        let#n #NV
+    endif
+    loop#j #n
+        let#k #k+1
+        sto#xn(#k) #xk(#i)+#Ls*(#j+1)/#n
+        if #tk(#i)==0
+            sto#se(#k-1) 0                // КЭ k-1: сечение пролёта
+        elseif #tk(#i)==1
+            sto#se(#k-1) #j+1             // к опоре: 1, 2, ... NV
+        else
+            sto#se(#k-1) #n-#j            // от опоры: NV, ... 2, 1
+        endif
+    endloop
+    sto#kk(#i+1) #k                  // номер узла в конце участка
+endloop
+sto#nN #k                            // всего узлов в балке
+
+$ ---------- Четыре балки ----------
+let#b 1 ; let#y 0    ; let#sch 1 ; let#np 0   ; let#hx 1   // А, центрично
+#include MODEL
+let#b 2 ; let#y 0-15 ; let#sch 2 ; let#np 0   ; let#hx 1   // Б, центрично
+#include MODEL
+let#b 3 ; let#y 0-30 ; let#sch 2 ; let#np 0-1 ; let#hx 1   // Б, эксцентрично
+#include MODEL
+let#b 4 ; let#y 0-45 ; let#sch 2 ; let#np 0-1 ; let#hx 2   // Б, эксцентр., все опоры PP
+#include MODEL
+end
+
+$ =====================================================================
++prog sofiload urs:3
+head Единичные загружения: P = 1 кН поочерёдно в каждом узле
+loop#k #nN
+    let#xx #xn(#k+1)
+    lc no #k+1 titl 'P=1 кН, x = #(#xx,7.2) м'
+    loop#b 4
+        node no (#b+1)*1000+#k+1 type pg p1 1.0    // одна и та же точка x во всех балках
+    endloop
+endloop
+end
+
+$ =====================================================================
++prog ase urs:4
+head Расчёт на все единичные загружения
+lc no all
+end
+
+$ =====================================================================
++prog wing urs:5
+head Графика
+lego type fskl x off
+let#th 0.25
+
+$ ---------- Лист 0. Четыре балки: контуры сечений по длине ----------
+size type -lp marg yes sc 600
+    stru nume sect schh #th            // высота сечений: видны увеличение высоты и эксцентриситет
+    and
+    stru numn nno schh #th
+
+$ ---------- Лист 1. Прогибы от P = 1 в сечении 3 = линии влияния прогиба d3 ----------
+size type -lp marg yes sc 600
+    lc no #kk(5)
+    defo type yes fac 1000000           // перемещения порядка 0,01 мм
+    colo c12 2201
+    stru
+    defo type no
+    and
+    colo c1 stan
+    node type uy schh #th
+end
+
+$ =====================================================================
+$ ---------- Макросы таблиц RESULTS ----------
+$ Вход: #e - номер КЭ, #xi - 0 начало / 1 конец; #nd - номер узла;
+$ #tt - заголовок; #fn - имя файла Excel
+#define LV_M
+pict titl #tt
+    lc no all
+        flt id 1 name 'beam_for.nr' rule #e
+        flt id 1 name 'beam_for.__xi' rule #xi
+        dbo name 'lc_ctrl._ertex' titl 'Загружение' widt 30
+        dbo name 'beam_for.my' nd 4 titl 'M, кН*м/кН' widt 14
+        dbo name 'beam_for.x' opti off
+        xlsx name #fn ws 'LV'
+    beam type my repr dstr
+#enddef
+
+#define LV_Q
+pict titl #tt
+    lc no all
+        flt id 1 name 'beam_for.nr' rule #e
+        flt id 1 name 'beam_for.__xi' rule #xi
+        dbo name 'lc_ctrl._ertex' titl 'Загружение' widt 30
+        dbo name 'beam_for.vz' nd 4 titl 'Q, кН/кН' widt 14
+        dbo name 'beam_for.x' opti off
+        xlsx name #fn ws 'LV'
+    beam type vz repr dstr
+#enddef
+
+#define LV_D
+pict titl #tt
+    lc no all
+        flt id 1 name 'n_disp.nr' rule #nd
+        dbo name 'lc_ctrl._ertex' titl 'Загружение' widt 30
+        dbo name 'n_disp.uy' nd 5 titl 'd, мм/кН' widt 14
+        dbo name 'n_disp.ux' opti off
+        dbo name 'n_disp.uz' opti off
+        xlsx name #fn ws 'LV'
+    node type u repr dstr
+#enddef
+
++prog results urs:6
+head Координаты узлов: x для каждого загружения (загружение k - узел 1000+k)
+size -lp
+pict titl 'Координаты узлов схемы 1'
+        flt id 1 name 'node._enr' rule '[1001;1999]'
+        xlsx name 'LV_x.xlsx' ws 'x'
+    stru type x etyp node
+end
+
+$ Схема А (балка 1) и схема Б (балка 2): все контрольные величины
++prog results urs:7
+head Линии влияния: схема А
+size -lp
+let#b 1
+let#e #b*1000+#kk(1) ; let#xi 0 ; let#tt 'А: ЛВ M1 (0,4 L1)'              ; let#fn 'LV_A_M1.xlsx'
+#include LV_M
+let#e #b*1000+#kk(3) ; let#xi 0 ; let#tt 'А: ЛВ M2 (опора 2)'             ; let#fn 'LV_A_M2.xlsx'
+#include LV_M
+let#e #b*1000+#kk(3)-1 ; let#xi 1 ; let#tt 'А: ЛВ Q2 слева от опоры 2'    ; let#fn 'LV_A_Q2l.xlsx'
+#include LV_Q
+let#e #b*1000+#kk(3) ; let#xi 0 ; let#tt 'А: ЛВ Q2 справа от опоры 2'     ; let#fn 'LV_A_Q2r.xlsx'
+#include LV_Q
+let#e #b*1000+#kk(5) ; let#xi 0 ; let#tt 'А: ЛВ M3 (середина L2)'         ; let#fn 'LV_A_M3.xlsx'
+#include LV_M
+let#nd #b*1000+#kk(1) ; let#tt 'А: ЛВ d1' ; let#fn 'LV_A_d1.xlsx'
+#include LV_D
+let#nd #b*1000+#kk(5) ; let#tt 'А: ЛВ d3' ; let#fn 'LV_A_d3.xlsx'
+#include LV_D
+end
+
++prog results urs:8
+head Линии влияния: схема Б
+size -lp
+let#b 2
+let#e #b*1000+#kk(1) ; let#xi 0 ; let#tt 'Б: ЛВ M1 (0,4 L1)'              ; let#fn 'LV_B_M1.xlsx'
+#include LV_M
+let#e #b*1000+#kk(3) ; let#xi 0 ; let#tt 'Б: ЛВ M2 (опора 2)'             ; let#fn 'LV_B_M2.xlsx'
+#include LV_M
+let#e #b*1000+#kk(3)-1 ; let#xi 1 ; let#tt 'Б: ЛВ Q2 слева от опоры 2'    ; let#fn 'LV_B_Q2l.xlsx'
+#include LV_Q
+let#e #b*1000+#kk(3) ; let#xi 0 ; let#tt 'Б: ЛВ Q2 справа от опоры 2'     ; let#fn 'LV_B_Q2r.xlsx'
+#include LV_Q
+let#e #b*1000+#kk(5) ; let#xi 0 ; let#tt 'Б: ЛВ M3 (середина L2)'         ; let#fn 'LV_B_M3.xlsx'
+#include LV_M
+let#nd #b*1000+#kk(1) ; let#tt 'Б: ЛВ d1' ; let#fn 'LV_B_d1.xlsx'
+#include LV_D
+let#nd #b*1000+#kk(5) ; let#tt 'Б: ЛВ d3' ; let#fn 'LV_B_d3.xlsx'
+#include LV_D
+end
+
+$ Привязка КЭ: схемы 3 и 4 (моменты M2 и M3)
++prog results urs:9
+head Линии влияния: эксцентричная привязка
+size -lp
+let#e 3000+#kk(3) ; let#xi 0 ; let#tt 'Б эксц., 1 гор. связь: ЛВ M2' ; let#fn 'LV_Be1_M2.xlsx'
+#include LV_M
+let#e 3000+#kk(5) ; let#xi 0 ; let#tt 'Б эксц., 1 гор. связь: ЛВ M3' ; let#fn 'LV_Be1_M3.xlsx'
+#include LV_M
+let#e 4000+#kk(3) ; let#xi 0 ; let#tt 'Б эксц., все опоры PP: ЛВ M2' ; let#fn 'LV_BeA_M2.xlsx'
+#include LV_M
+let#e 4000+#kk(5) ; let#xi 0 ; let#tt 'Б эксц., все опоры PP: ЛВ M3' ; let#fn 'LV_BeA_M3.xlsx'
+#include LV_M
+end
