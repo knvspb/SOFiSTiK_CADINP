@@ -1,0 +1,360 @@
+$ =====================================================================
+$ ЛР2. Расчёт рамы. Пример (схема эталона 2023, данные бланка 2025)
+$ Ригель 20 м с шарниром в середине пролёта, левая стойка вертикальная
+$ (H1 = 10 м), правая наклонная (H2 = 15 м, 45 градусов); заделки.
+$ Нагрузки: q1, q2 (ригель), w1 (левая стойка), M1, P1.
+$ =====================================================================
+
+$ ---------- Глобальная текстовая подстановка: число КЭ на стержень ----------
+$ $(NEL) подставляется как текст во ВСЕ блоки файла (SOFiMSHA, RESULTS).
+$ Изучение сетки: NEL = 2, 4, 8, 16 (не меньше 2).
+#define NEL=4
+
+$ ---------- Макрос: стержень от ключевого узла #na до ключевого узла #ne ----------
+$ Входные переменные (задаются перед #include):
+$   #m        - номер стержня (= номер группы); узлы и КЭ стержня: #m*1000+i
+$   #na, #ne  - номера ключевых узлов начала и конца
+$   #xa, #ya, #xe, #ye - их координаты, м
+$   #n        - число КЭ на стержне (не меньше 2)
+$   #s        - номер сечения
+$   #eh       - шарнир в конце стержня: 'MY' - есть, ' ' - нет
+#define STERZEN
+let#dx (#xe-#xa)/#n                          // шаг узлов по X
+let#dy (#ye-#ya)/#n                          // шаг узлов по Y
+loop#i #n-1                                  // промежуточные узлы: #i = 0 ... #n-2
+    node no #m*1000+#i+1 x #xa+(#i+1)*#dx y #ya+(#i+1)*#dy
+endloop
+loop#i #n-1                                  // все КЭ, кроме последнего
+    beam no #m*1000+#i+1 na IIF(#i==0,#na,#m*1000+#i) ne #m*1000+#i+1 ncs #s
+endloop
+beam no #m*1000+#n na #m*1000+#n-1 ne #ne ncs #s ehin #eh   // последний КЭ
+#enddef
+
+$ =====================================================================
++prog aqua urs:1
+head Материалы и сечения
+norm dc sp ndc 16-13330            // СП 16; набор единиц 2: размеры сечений в мм
+
+$ ---------- Материалы ----------
+stee no 1 type c clas 245 titl 'Сталь С245'
+conc no 2 type snip fcn 30 titl 'Бетон B30'     // класс B30 по СП 63
+
+$ ---------- Сечение 1: ригель - тонкостенное стальное (размеры по осям листов) ----------
+sect no 1 mno 1 titl 'Ригель'
+    $ Точки сечения: Y - поперёк моста, Z - вниз; начало - верх пояса по оси
+    spt no 'T1' y -5000[mm] z 0
+    spt no 'T2' y -3000[mm] z 0          // примыкание левой стенки
+    spt no 'T3' y  3000[mm] z 0          // примыкание правой стенки
+    spt no 'T4' y  5000[mm] z 0
+    spt no 'B2' y -3000[mm] z 2000[mm]   // низ левой стенки
+    spt no 'B3' y  3000[mm] z 2000[mm]   // низ правой стенки
+    $ Листы: верхний пояс разбит в точках примыкания стенок
+    pane no 1 refa 'T1' refe 'T2' t 12[mm]
+    pane no 2 refa 'T2' refe 'T3' t 12[mm]
+    pane no 3 refa 'T3' refe 'T4' t 12[mm]
+    pane no 4 refa 'T2' refe 'B2' t 10[mm]  // левая стенка
+    pane no 5 refa 'T3' refe 'B3' t 10[mm]  // правая стенка
+
+$ ---------- Сечение 2: стойки - прямоугольник 10 x 1 м ----------
+srec no 2 h 1000[mm] b 10000[mm] mno 2 titl 'Стойка 10x1 м'   // H - в плоскости рамы
+end
+
+$ =====================================================================
++prog sofimsha urs:2
+head Расчётная схема рамы
+syst type 2d gdiv 1000 gdir negy   // плоская рама; группа = номер КЭ div 1000
+
+$ ---------- Параметры схемы, м и градусы ----------
+let#H1  10        // высота левой стойки
+let#H2  15        // высота правой (наклонной) стойки
+let#L1  20        // длина ригеля
+let#b1   5        // расстояние от левого узла рамы до силы P1
+let#alf 45        // угол наклона правой стойки к горизонтали
+
+$ ---------- Ключевые узлы: координаты ----------
+let#x1 0                     ; let#y1 0-#H1       // 1 - заделка левой стойки
+let#x2 0                     ; let#y2 0-#H1/2     // 2 - середина левой стойки (КТ3)
+let#x3 0                     ; let#y3 0           // 3 - левый узел рамы
+let#x4 #b1                   ; let#y4 0           // 4 - точка приложения P1 (КТ1)
+let#x5 #L1/2                 ; let#y5 0           // 5 - шарнир ригеля
+let#x6 #L1                   ; let#y6 0           // 6 - правый узел рамы (M1)
+let#x7 #L1+#H2/TAN(#alf)     ; let#y7 0-#H2       // 7 - заделка правой стойки
+
+$ ---------- Ключевые узлы: ввод вручную, номера 1-7 ----------
+node no 1 x #x1 y #y1 fix f
+node no 2 x #x2 y #y2
+node no 3 x #x3 y #y3
+node no 4 x #x4 y #y4
+node no 5 x #x5 y #y5
+node no 6 x #x6 y #y6
+node no 7 x #x7 y #y7 fix f
+
+$ ---------- Стержни: промежуточные узлы и КЭ генерируются макросом ----------
+let#n $(NEL)                 // число КЭ на каждом стержне
+
+$ Стержень 1: левая стойка, нижняя половина (1 -> 2)
+let#m 1 ; let#na 1 ; let#ne 2 ; let#s 2 ; let#eh ' '
+let#xa #x1 ; let#ya #y1 ; let#xe #x2 ; let#ye #y2
+#include STERZEN
+
+$ Стержень 2: левая стойка, верхняя половина (2 -> 3)
+let#m 2 ; let#na 2 ; let#ne 3 ; let#s 2 ; let#eh ' '
+let#xa #x2 ; let#ya #y2 ; let#xe #x3 ; let#ye #y3
+#include STERZEN
+
+$ Стержень 3: ригель от левого узла до силы P1 (3 -> 4)
+let#m 3 ; let#na 3 ; let#ne 4 ; let#s 1 ; let#eh ' '
+let#xa #x3 ; let#ya #y3 ; let#xe #x4 ; let#ye #y4
+#include STERZEN
+
+$ Стержень 4: ригель от силы P1 до шарнира (4 -> 5), шарнир в конце
+let#m 4 ; let#na 4 ; let#ne 5 ; let#s 1 ; let#eh 'MY'
+let#xa #x4 ; let#ya #y4 ; let#xe #x5 ; let#ye #y5
+#include STERZEN
+
+$ Стержень 5: ригель от шарнира до правого узла рамы (5 -> 6)
+let#m 5 ; let#na 5 ; let#ne 6 ; let#s 1 ; let#eh ' '
+let#xa #x5 ; let#ya #y5 ; let#xe #x6 ; let#ye #y6
+#include STERZEN
+
+$ Стержень 6: наклонная стойка снизу вверх (7 -> 6)
+let#m 6 ; let#na 7 ; let#ne 6 ; let#s 2 ; let#eh ' '
+let#xa #x7 ; let#ya #y7 ; let#xe #x6 ; let#ye #y6
+#include STERZEN
+end
+
+$ =====================================================================
++prog sofiload urs:3
+head Нагрузки (каждая - отдельное загружение)
+let#q1 10         // кН/м
+let#q2 10         // кН/м
+let#w1 20         // кН/м
+let#M1 50         // кН*м
+let#P1 100        // кН
+
+lc no 1 titl 'q1 - ригель, левая половина'
+    beam from grp to 3 type pg pa #q1        // все КЭ группы 3
+    beam from grp to 4 type pg pa #q1        // все КЭ группы 4
+lc no 2 titl 'q2 - ригель, правая половина'
+    beam from grp to 5 type pg pa #q2
+lc no 11 titl 'w1 - ветер на левую стойку'
+    beam from grp to 1 type pxp pa #w1       // по X, на 1 м проекции (высоты)
+    beam from grp to 2 type pxp pa #w1
+lc no 12 titl 'M1 - момент в правом узле'
+    node no 6 type mzz p1 0-#M1              // по часовой стрелке: минус
+lc no 13 titl 'P1 - сосредоточенная сила'
+    node no 4 type pg p1 #P1
+
+$ ---------- Сравнение способов задания ветра на наклонной стойке ----------
+$ (в комбинации не входят)
+lc no 51 titl 'w на наклонную стойку: PXP'
+    beam from grp to 6 type pxp pa #w1       // по X, на 1 м высоты
+lc no 52 titl 'w на наклонную стойку: PXX'
+    beam from grp to 6 type pxx pa #w1       // по X, на 1 м длины стержня
+lc no 53 titl 'w на наклонную стойку: PZ'
+    beam from grp to 6 type pz pa #w1        // по местной оси z, на 1 м длины
+end
+
+$ =====================================================================
++prog ase urs:4
+head Линейный расчёт
+lc no all
+end
+
+$ =====================================================================
++prog maxima urs:5
+head Комбинации загружений: суммирование с коэффициентами 1
+comb no 1 extr stan titl 'Комбинация 1'
+    lc no 1 type perm
+    lc no 2 type perm
+    lc no 11 type perm
+    lc no 12 type perm
+    lc no 13 type perm
+sum comb 1 lc 101 titl 'К1: q1+q2+w1+M1+P1'
+
+comb no 2 extr stan titl 'Комбинация 2'
+    lc no 1 type perm
+    lc no 2 type perm
+    lc no 13 type perm
+sum comb 2 lc 102 titl 'К2: q1+q2+P1'
+
+comb no 3 extr stan titl 'Комбинация 3'
+    lc no 1 type perm
+    lc no 2 type perm
+sum comb 3 lc 103 titl 'К3: q1+q2'
+
+comb no 4 extr stan titl 'Комбинация 4'
+    lc no 12 type perm
+    lc no 13 type perm
+sum comb 4 lc 104 titl 'К4: M1+P1'
+end
+
+$ =====================================================================
+$ Макрос листа WING: эпюры My, Vz, N и деформированная схема загружения #lc
+#define LIST
+size type -lp marg yes spli 2*2 sc #sc
+    lc no #lc
+    $ Рисунок 1: нагрузка и эпюра My
+    load type all schh #th
+    and
+    beam type my unit #um fill vert schh #th
+    $ Рисунок 2: эпюра Vz
+    and posi 2
+    beam type vz unit #uq fill vert schh #th
+    $ Рисунок 3: эпюра N
+    and posi 3
+    beam type n unit #un fill vert schh #th
+    $ Рисунок 4: деформированная схема
+    and posi 4
+        colo c12 1004                    // исходная схема: черная, штрихпунктир
+        stru
+    and
+        defo type yes fac #fac           // деформированная схема
+        colo c12 2201                    // красная сплошная, двойная толщина
+        stru
+        defo type no
+    and
+        colo c1 stan                     // стандартные цвета
+        node type uxy unit #mu schh #th  // векторы перемещений, мм
+#enddef
+
++prog wing urs:6
+head Графика
+fill type hatc numb 1
+lego type fskl x off
+
+$ ---------- Масштабы (согласованы, см. ЛР1) ----------
+let#sc  500             // масштаб листа 1:500
+let#fac 1000            // увеличение перемещений
+let#mu  10*#sc/#fac     // мм перемещения в 1 см листа (= 5)
+let#um  500             // кН*м эпюры My в 1 см
+let#uq  100             // кН эпюры Vz в 1 см
+let#un  100             // кН эпюры N в 1 см
+let#th  0.25            // высота текста, см
+
+$ ---------- Лист 0. Расчётная схема ----------
+size type -lp marg yes spli 2*2 sc #sc
+    $ Рисунок 1: номера узлов
+    stru numn nno schh #th
+    $ Рисунок 2: номера КЭ
+    and posi 2
+    stru nume eno schh #th
+    $ Рисунок 3: номера сечений и шарниры
+    and posi 3
+    stru nume sno schh #th
+    and
+    stru nume beal schh #th
+    $ Рисунок 4: жёсткость - момент инерции Iy, м4
+    and posi 4
+    stru nume iy repr dtxt schh #th
+
+$ ---------- Листы 1-5: отдельные загружения ----------
+let#lc 1
+#include LIST
+let#lc 2
+#include LIST
+let#lc 11
+#include LIST
+let#lc 12
+#include LIST
+let#lc 13
+#include LIST
+
+$ ---------- Листы 6-9: комбинации ----------
+let#lc 101
+#include LIST
+let#lc 102
+#include LIST
+let#lc 103
+#include LIST
+let#lc 104
+#include LIST
+
+$ ---------- Лист 10. Ветер на наклонной стойке: три способа ----------
+size type -lp marg yes spli 3*1 sc #sc
+    lc no 51
+    load type all schh #th
+    and
+    beam type my unit #um fill vert schh #th
+    and posi 2
+    lc no 52
+    load type all schh #th
+    and
+    beam type my unit #um fill vert schh #th
+    and posi 3
+    lc no 53
+    load type all schh #th
+    and
+    beam type my unit #um fill vert schh #th
+end
+
+$ =====================================================================
+$ Макрос таблицы RESULTS: N, Vz, My в КЭ #bn у конца #xi (0 - начало, 1 - конец)
+#define TAB_BEAM
+pict titl #tt
+    lc no all
+        flt id #id name 'beam_for.nr' rule #bn
+        flt id #id name 'beam_for.__xi' rule #xi
+        dbo name 'lc_ctrl._ertex' titl 'Загружение' widt 40
+        dbo name 'beam_for.n'  nd 2 titl 'N, кН'    widt 12
+        dbo name 'beam_for.vz' nd 2 titl 'Vz, кН'   widt 12
+        dbo name 'beam_for.my' nd 2 titl 'My, кН*м' widt 12
+        dbo name 'beam_for.x' opti off
+#enddef
+
++prog results urs:7
+head КТ1. Точка приложения силы P1 (узел 4)
+size -lp
+$ Слева от узла 4: последний КЭ стержня 3, конец; справа: первый КЭ стержня 4, начало
+let#tt 'КТ1: N, Vz, My слева (КЭ 3000+NEL, конец) и справа (КЭ 4001, начало) от узла 4'
+let#id 1 ; let#bn 3000+$(NEL) ; let#xi 1
+#include TAB_BEAM
+let#id 2 ; let#bn 4001 ; let#xi 0
+        flt id #id name 'beam_for.nr' rule #bn
+        flt id #id name 'beam_for.__xi' rule #xi
+        xlsx name 'lab2_KT1_forces.xlsx' ws 'KT1'
+    beam type n,vz,my repr dstr
+
+pict titl 'КТ1: перемещения узла 4, мм'
+    lc no all
+        flt id 1 name 'n_disp.nr' rule 4
+        dbo name 'lc_ctrl._ertex' titl 'Загружение' widt 40
+        dbo name 'n_disp.ux' nd 3 titl 'ux, мм' widt 12
+        dbo name 'n_disp.uy' nd 3 titl 'uy, мм' widt 12
+        dbo name 'n_disp.uz' opti off
+        xlsx name 'lab2_KT1_disp.xlsx' ws 'KT1'
+    node type u repr dstr
+end
+
++prog results urs:8
+head КТ2. Заделки стоек (узлы 1 и 7)
+size -lp
+let#tt 'КТ2: N, Vz, My у заделок: КЭ 1001 и 6001, начало'
+let#id 1 ; let#bn 1001 ; let#xi 0
+#include TAB_BEAM
+let#id 2 ; let#bn 6001 ; let#xi 0
+        flt id #id name 'beam_for.nr' rule #bn
+        flt id #id name 'beam_for.__xi' rule #xi
+        xlsx name 'lab2_KT2_forces.xlsx' ws 'KT2'
+    beam type n,vz,my repr dstr
+end
+
++prog results urs:9
+head КТ3. Середина левой стойки (узел 2)
+size -lp
+let#tt 'КТ3: N, Vz, My в середине левой стойки: КЭ 2001, начало'
+let#id 1 ; let#bn 2001 ; let#xi 0
+#include TAB_BEAM
+        xlsx name 'lab2_KT3_forces.xlsx' ws 'KT3'
+    beam type n,vz,my repr dstr
+
+pict titl 'КТ3: перемещения узла 2, мм'
+    lc no all
+        flt id 1 name 'n_disp.nr' rule 2
+        dbo name 'lc_ctrl._ertex' titl 'Загружение' widt 40
+        dbo name 'n_disp.ux' nd 3 titl 'ux, мм' widt 12
+        dbo name 'n_disp.uy' nd 3 titl 'uy, мм' widt 12
+        dbo name 'n_disp.uz' opti off
+        xlsx name 'lab2_KT3_disp.xlsx' ws 'KT3'
+    node type u repr dstr
+end
